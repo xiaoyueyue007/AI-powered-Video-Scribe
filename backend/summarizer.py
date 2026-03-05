@@ -26,6 +26,16 @@ class Summarizer:
                 logger.info("OpenAI客户端已初始化，使用默认端点")
         else:
             self.client = None
+            
+    def _get_client(self, provided_api_key: Optional[str] = None):
+        """返回合适的OpenAI客户端"""
+        if provided_api_key:
+            base_url = os.getenv("OPENAI_BASE_URL")
+            if base_url:
+                return openai.OpenAI(api_key=provided_api_key, base_url=base_url)
+            return openai.OpenAI(api_key=provided_api_key)
+        return self.client
+
         
         # 支持的语言映射
         self.language_map = {
@@ -42,19 +52,21 @@ class Summarizer:
             "ar": "العربية"
         }
     
-    async def optimize_transcript(self, raw_transcript: str) -> str:
+    async def optimize_transcript(self, raw_transcript: str, api_key: Optional[str] = None) -> str:
         """
         优化转录文本：修正错别字，按含义分段
         支持长文本自动分块处理
         
         Args:
             raw_transcript: 原始转录文本
+            api_key: (可选) 用户提供的API Key
             
         Returns:
             优化后的转录文本（Markdown格式）
         """
         try:
-            if not self.client:
+            client = self._get_client(api_key)
+            if not client:
                 logger.warning("OpenAI API不可用，返回原始转录")
                 return raw_transcript
 
@@ -162,7 +174,7 @@ class Summarizer:
 
 请特别注意修复因时间戳分割导致的句子不完整问题，并进行合理的段落划分！"""
 
-        response = self.client.chat.completions.create(
+        response = client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[
                 {"role": "system", "content": system_prompt},

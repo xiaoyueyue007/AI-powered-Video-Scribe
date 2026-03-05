@@ -12,6 +12,8 @@ import aiofiles
 import uuid
 import json
 import re
+import zipfile
+import io
 
 from video_processor import VideoProcessor
 from transcriber import Transcriber
@@ -124,7 +126,8 @@ async def read_root():
 @app.post("/api/process-video")
 async def process_video(
     url: str = Form(...),
-    summary_language: str = Form(default="zh")
+    summary_language: str = Form(default="zh"),
+    api_key: Optional[str] = Form(default=None)
 ):
     """
     处理视频链接，返回任务ID
@@ -156,7 +159,7 @@ async def process_video(
         save_tasks(tasks)
         
         # 创建并跟踪异步任务
-        task = asyncio.create_task(process_video_task(task_id, url, summary_language))
+        task = asyncio.create_task(process_video_task(task_id, url, summary_language, api_key))
         active_tasks[task_id] = task
         
         return {"task_id": task_id, "message": "任务已创建，正在处理中..."}
@@ -165,7 +168,7 @@ async def process_video(
         logger.error(f"处理视频时出错: {str(e)}")
         raise HTTPException(status_code=500, detail=f"处理失败: {str(e)}")
 
-async def process_video_task(task_id: str, url: str, summary_language: str):
+async def process_video_task(task_id: str, url: str, summary_language: str, api_key: Optional[str] = None):
     """
     异步处理视频任务
     """
@@ -213,6 +216,12 @@ async def process_video_task(task_id: str, url: str, summary_language: str):
         # 转录音频
         raw_script = await transcriber.transcribe(audio_path)
 
+        # 统一移除转录文本中的时间戳，后续转录/翻译/摘要均使用无时间戳文本
+        try:
+            clean_script = summarizer._remove_timestamps_and_meta(raw_script or "")
+        except Exception:
+            clean_script = raw_script
+
         # 将Whisper原始转录保存为Markdown文件，供下载/归档
         try:
             short_id = task_id.replace("-", "")[:6]
@@ -232,16 +241,30 @@ async def process_video_task(task_id: str, url: str, summary_language: str):
         except Exception as e:
             logger.error(f"保存原始转录Markdown失败: {e}")
         
-        # 更新状态：优化转录文本
-        tasks[task_id].update({
-            "progress": 55,
-            "message": "正在优化转录文本..."
-        })
-        save_tasks(tasks)
-        await broadcast_task_update(task_id, tasks[task_id])
+        # 如果有 apiKey 或者 环境变量
+        import os
+        has_api_key = bool(api_key or os.getenv("OPENAI_API_KEY"))
         
-        # 优化转录文本：修正错别字，按含义分段
-        script = await summarizer.optimize_transcript(raw_script)
+        if has_api_key:
+            # 更新状态：优化转录文本
+            tasks[task_id].update({
+                "progress": 55,
+                "message": "正在优化转录文本..."
+            })
+            save_tasks(tasks)
+            await broadcast_task_update(task_id, tasks[task_id])
+            
+            # 优化转录文本：修正错别字，按含义分段（基于已移除时间戳的文本）
+            script = await summarizer.optimize_transcript(clean_script, api_key=api_key)
+        else:
+            # 无 API key 时直接使用去除时间戳的转录文本，跳过优化
+            script = clean_script
+            tasks[task_id].update({
+                "progress": 55,
+                "message": "跳过优化(无API Key)..."
+            })
+            save_tasks(tasks)
+            await broadcast_task_update(task_id, tasks[task_id])
         
         # 为转录文本添加标题，并在结尾添加来源链接
         script_with_title = f"# {video_title}\n\n{script}\n\nsource: {url}\n"
@@ -265,7 +288,12 @@ async def process_video_task(task_id: str, url: str, summary_language: str):
             await broadcast_task_update(task_id, tasks[task_id])
             
             # 翻译转录文本
-            translation_content = await translator.translate_text(script, summary_language, detected_language)
+            try:
+                translation_content = await translator.translate_text(script, summary_language, detected_language, api_key=api_key)
+            except Exception as e:
+                logger.error(f"翻译失败: {str(e)}")
+                translation_content = f"翻译暂时不可用: {str(e)}"
+                
             translation_with_title = f"# {video_title}\n\n{translation_content}\n\nsource: {url}\n"
             
             # 保存翻译到文件
@@ -276,16 +304,23 @@ async def process_video_task(task_id: str, url: str, summary_language: str):
         else:
             logger.info(f"不需要翻译: detected_language={detected_language}, summary_language={summary_language}, should_translate={translator.should_translate(detected_language, summary_language) if detected_language else 'N/A'}")
         
+        summary_with_source = ""
+        summary = ""
+        
         # 更新状态：生成摘要
         tasks[task_id].update({
             "progress": 80,
-            "message": "正在生成摘要..."
+            "message": "正在生成摘要..." if has_api_key else "跳过摘要(无API Key)..."
         })
         save_tasks(tasks)
         await broadcast_task_update(task_id, tasks[task_id])
         
-        # 生成摘要
-        summary = await summarizer.summarize(script, summary_language, video_title)
+        if has_api_key:
+            # 生成摘要
+            summary = await summarizer.summarize(script, summary_language, video_title, api_key=api_key)
+        else:
+            summary = "API Key未提供，跳过此步骤。"
+            
         summary_with_source = summary + f"\n\nsource: {url}\n"
         
         # 保存优化后的转录文本到文件
@@ -467,6 +502,47 @@ async def download_file(filename: str):
     except Exception as e:
         logger.error(f"下载文件失败: {e}")
         raise HTTPException(status_code=500, detail=f"下载失败: {str(e)}")
+
+@app.post("/api/download-batch")
+async def download_batch(task_ids: list[str] = Form(...)):
+    """
+    打包下载多个任务的结果。
+    """
+    if not task_ids:
+        raise HTTPException(status_code=400, detail="未提供任务IDs")
+    
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED, False) as zip_file:
+        for tid in task_ids:
+            if tid not in tasks: continue
+            t = tasks[tid]
+            title = t.get("safe_title") or "untitled"
+            sid = t.get("short_id") or "unknown"
+            
+            # Script
+            s_path = t.get("script_path")
+            if s_path and os.path.exists(s_path):
+                zip_file.writestr(f"transcript_{title}_{sid}.md", open(s_path, 'r', encoding='utf-8').read())
+                
+            # Summary
+            sum_path = t.get("summary_path")
+            if sum_path and os.path.exists(sum_path):
+                zip_file.writestr(f"summary_{title}_{sid}.md", open(sum_path, 'r', encoding='utf-8').read())
+                
+            # Translation
+            tr_path = t.get("translation_path")
+            if tr_path and os.path.exists(tr_path):
+                zip_file.writestr(f"translation_{title}_{sid}.md", open(tr_path, 'r', encoding='utf-8').read())
+                
+    zip_buffer.seek(0)
+    
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=AI-Scribe-Batch.zip"
+        }
+    )
 
 
 @app.delete("/api/task/{task_id}")

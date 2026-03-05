@@ -1,10 +1,10 @@
 <div align="center">
 
-# AI Video Transcriber
+# AI-powered-Video-Scribe
 
 English | [中文](README_ZH.md)
 
-An AI-powered video transcription and summarization tool that supports multiple video platforms including YouTube, Tiktok, Bilibili, and 30+ platforms.
+An AI-powered video transcription and summarization tool, **optimized for non-technical / beginner users**, supporting YouTube, Tiktok, Bilibili, and 30+ platforms.
 
 ![Interface](en-video.png)
 
@@ -20,9 +20,96 @@ An AI-powered video transcription and summarization tool that supports multiple 
 - ⚙️ **Conditional Translation**: When the selected summary language differs from the detected transcript language, the system auto-translates with GPT‑4o
 - 📱 **Mobile-Friendly**: Perfect support for mobile devices
 
-[![Star History Chart](https://api.star-history.com/svg?repos=wendy7756/AI-Video-Transcriber&type=Date)](https://star-history.com/#wendy7756/AI-Video-Transcriber&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=wendy7756/AI-powered-Video-Scribe&type=Date)](https://star-history.com/#wendy7756/AI-powered-Video-Scribe&Date)
 
-## 🚀 Quick Start
+## 🚀 Quick Start for Absolute Beginners
+
+This section is written for users who:
+
+- have **never written code before**, and  
+- just want “copy–paste–run”.
+
+If you are comfortable with Python / Docker, you can scroll down to the more advanced sections.
+
+### 1. Install Required Tools
+
+**On macOS:**
+
+1. Make sure you have **Python 3.8+**:
+   ```bash
+   python3 --version
+   ```
+   If you see something like `Python 3.10.x`, you are good.
+
+2. Install **FFmpeg** (required):
+   ```bash
+   brew install ffmpeg
+   ```
+   If `brew` is not found, follow the instructions on `https://brew.sh` to install Homebrew first (copy the command from the website into Terminal and run it once).
+
+### 2. Download This Project
+
+Two options (pick one):
+
+- **Option A (no git knowledge required):**
+  - On GitHub, click the green **“Code” → “Download ZIP”** button.
+  - Unzip the downloaded file (you will get a folder containing `backend`, `static`, etc.).
+
+- **Option B (if you know a little git):**
+  ```bash
+  git clone https://github.com/<your-github-username>/<your-repo-name>.git
+  cd <your-repo-name>
+  ```
+
+### 3. Create & Activate a Virtualenv (recommended)
+
+Inside the project folder, open a terminal and run:
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 4. (Optional) Configure OpenAI API Key
+
+If you only want **basic transcription**, you can skip this step.  
+If you want **AI-powered summaries / translation**, set:
+
+```bash
+export OPENAI_API_KEY="your_api_key_here"
+```
+
+(On Windows, use `set OPENAI_API_KEY=your_api_key_here`.)
+
+### 5. Start the Service
+
+Still in the project folder:
+
+```bash
+python3 start.py
+```
+
+When you see a line like:
+
+```text
+Uvicorn running on http://0.0.0.0:8000
+```
+
+the backend is running.
+
+### 6. Open in Your Browser
+
+1. Open Chrome / Edge / any modern browser.
+2. Visit: `http://localhost:8000`
+3. Choose UI language & summary language, paste your video URLs, and click “Start”.
+
+> From there, the UI will guide you: you can see progress, pause the queue, view transcript / translation / summary, and download all results as Markdown files.
+
+---
+
+## 🚀 Quick Start (Developers / Advanced Users)
 
 ### Prerequisites
 
@@ -36,8 +123,8 @@ An AI-powered video transcription and summarization tool that supports multiple 
 
 ```bash
 # Clone the repository
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 
 # Run installation script
 chmod +x install.sh
@@ -48,8 +135,8 @@ chmod +x install.sh
 
 ```bash
 # Clone the repository
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 
 # Using Docker Compose (easiest)
 cp .env.example .env
@@ -57,8 +144,8 @@ cp .env.example .env
 docker-compose up -d
 
 # Or using Docker directly
-docker build -t ai-video-transcriber .
-docker run -p 8000:8000 -e OPENAI_API_KEY="your_api_key_here" ai-video-transcriber
+docker build -t ai-powered-video-scribe .
+docker run -p 8000:8000 -e OPENAI_API_KEY="your_api_key_here" ai-powered-video-scribe
 ```
 
 #### Method 3: Manual Installation
@@ -150,7 +237,7 @@ python3 start.py --prod
 
 ### Project Structure
 ```
-AI-Video-Transcriber/
+AI-powered-Video-Scribe/
 ├── backend/                 # Backend code
 │   ├── main.py             # FastAPI main application
 │   ├── video_processor.py  # Video processing module
@@ -224,8 +311,8 @@ A: Docker provides the easiest deployment method:
 **Quick Start:**
 ```bash
 # Clone and setup
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 cp .env.example .env
 # Edit .env file to set your OPENAI_API_KEY
 
@@ -233,8 +320,8 @@ cp .env.example .env
 docker-compose up -d
 
 # Or build and run manually
-docker build -t ai-video-transcriber .
-docker run -p 8000:8000 --env-file .env ai-video-transcriber
+docker build -t ai-powered-video-scribe .
+docker run -p 8000:8000 --env-file .env ai-powered-video-scribe
 ```
 
 **Common Docker Issues:**
@@ -249,7 +336,7 @@ docker run -p 8000:8000 --env-file .env ai-video-transcriber
 docker ps
 
 # Check container logs
-docker logs ai-video-transcriber-ai-video-transcriber-1
+docker logs ai-powered-video-scribe-ai-powered-video-scribe-1
 
 # Stop service
 docker-compose down
@@ -283,10 +370,10 @@ A: Memory usage varies depending on the deployment method and workload:
 WHISPER_MODEL_SIZE=tiny  # or base
 
 # For Docker, limit container memory if needed
-docker run -m 1g -p 8000:8000 --env-file .env ai-video-transcriber
+docker run -m 1g -p 8000:8000 --env-file .env ai-powered-video-scribe
 
 # Monitor memory usage
-docker stats ai-video-transcriber-ai-video-transcriber-1
+docker stats ai-powered-video-scribe-ai-powered-video-scribe-1
 ```
 
 ### Q: Network connection errors or timeouts?
@@ -363,6 +450,7 @@ We welcome Issues and Pull Requests!
 
 ## Acknowledgments
 
+- This project is built on top of [wendy7756/AI-Video-Transcriber](https://github.com/wendy7756/AI-Video-Transcriber), which is licensed under Apache-2.0. Huge thanks to the original author and contributors.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) - Powerful video downloading tool
 - [Faster-Whisper](https://github.com/guillaumekln/faster-whisper) - Efficient Whisper implementation
 - [FastAPI](https://fastapi.tiangolo.com/) - Modern Python web framework

@@ -1,5 +1,5 @@
 services:
-  ai-video-transcriber:
+  ai-powered-video-scribe:
     build: .
     ports:
       - "8000:8000"

@@ -6,7 +6,7 @@ import re
 logger = logging.getLogger(__name__)
 
 class Translator:
-    """文本翻译器，使用GPT-4o进行高质量翻译"""
+    """文本翻译器，使用GPT-4o或免费Google翻译进行翻译"""
     
     def __init__(self):
         self.client = None
@@ -49,10 +49,17 @@ class Translator:
         except Exception as e:
             logger.error(f"初始化OpenAI客户端失败: {str(e)}")
             self.client = None
+
+    def _get_client(self, provided_api_key: Optional[str] = None):
+        """获取带或不带传入 API key 的 OpenAI 客户端"""
+        import os
+        if provided_api_key:
+            base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+            return OpenAI(api_key=provided_api_key, base_url=base_url)
+        return self.client
     
     def _detect_source_language(self, text: str) -> str:
         """检测源文本语言"""
-        # 简单的语言检测逻辑
         if "**检测语言:**" in text:
             lines = text.split('\n')
             for line in lines:
@@ -134,23 +141,37 @@ class Translator:
         
         return final_chunks
     
-    async def translate_text(self, text: str, target_language: str, source_language: Optional[str] = None) -> str:
+    async def translate_text_google(self, text: str, target_language: str, source_language: str) -> str:
+        """使用免费deep-translator接口翻译"""
+        from deep_translator import GoogleTranslator
+        
+        try:
+            target_lang = target_language.lower()
+            # 根据 deep-translator 支持的简中代码映射
+            if target_lang == "zh": target_lang = "zh-CN"
+            if target_lang == "zh-cn": target_lang = "zh-CN"
+            
+            translator = GoogleTranslator(source='auto', target=target_lang)
+            
+            # Translate chunks directly
+            chunks = self._smart_chunk_text(text, max_chars_per_chunk=3000)
+            translated_chunks = []
+            
+            for chunk in chunks:
+                if not chunk.strip(): continue
+                res = translator.translate(chunk)
+                translated_chunks.append(res)
+                
+            return "\n\n".join(translated_chunks)
+        except Exception as e:
+            logger.error(f"免费翻译接口调用失败: {str(e)}")
+            raise e
+            
+    async def translate_text(self, text: str, target_language: str, source_language: Optional[str] = None, api_key: Optional[str] = None) -> str:
         """
         翻译文本到目标语言
-        
-        Args:
-            text: 要翻译的文本
-            target_language: 目标语言代码
-            source_language: 源语言代码（可选，会自动检测）
-            
-        Returns:
-            翻译后的文本
         """
         try:
-            if not self.client:
-                logger.warning("OpenAI API不可用，无法翻译")
-                return text
-            
             # 检测源语言
             if not source_language:
                 source_language = self._detect_source_language(text)
@@ -159,23 +180,30 @@ class Translator:
             if source_language == target_language:
                 return text
             
+            client = self._get_client(api_key)
+            if not client:
+                logger.info("OpenAI API未配置，尝试使用免费 Google 翻译")
+                try:
+                    return await self.translate_text_google(text, target_language, source_language)
+                except Exception as ex:
+                    logger.warning("Google 翻译失败，取消翻译步骤")
+                    return text
+            
             source_lang_name = self.language_map.get(source_language, source_language)
             target_lang_name = self.language_map.get(target_language, target_language)
             
-            logger.info(f"开始翻译：{source_lang_name} -> {target_lang_name}")
+            logger.info(f"使用 OpenAI 开始翻译：{source_lang_name} -> {target_lang_name}")
             
-            # 估算文本长度，决定是否需要分块
             if len(text) > 3000:
-                logger.info(f"文本较长({len(text)} chars)，启用分块翻译")
-                return await self._translate_with_chunks(text, target_lang_name, source_lang_name)
+                return await self._translate_with_chunks(client, text, target_lang_name, source_lang_name)
             else:
-                return await self._translate_single_text(text, target_lang_name, source_lang_name)
+                return await self._translate_single_text(client, text, target_lang_name, source_lang_name)
                 
         except Exception as e:
             logger.error(f"翻译失败: {str(e)}")
             return text
     
-    async def _translate_single_text(self, text: str, target_lang_name: str, source_lang_name: str) -> str:
+    async def _translate_single_text(self, client: OpenAI, text: str, target_lang_name: str, source_lang_name: str) -> str:
         """翻译单个文本块"""
         system_prompt = f"""你是专业翻译专家。请将{source_lang_name}文本准确翻译为{target_lang_name}。
 
@@ -193,7 +221,7 @@ class Translator:
 只返回翻译结果，不要添加任何说明。"""
 
         try:
-            response = self.client.chat.completions.create(
+            response = client.chat.completions.create(
                 model="gpt-4o",
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -209,16 +237,13 @@ class Translator:
             logger.error(f"单文本翻译失败: {e}")
             return text
     
-    async def _translate_with_chunks(self, text: str, target_lang_name: str, source_lang_name: str) -> str:
+    async def _translate_with_chunks(self, client: OpenAI, text: str, target_lang_name: str, source_lang_name: str) -> str:
         """分块翻译长文本"""
         chunks = self._smart_chunk_text(text, max_chars_per_chunk=4000)
-        logger.info(f"分割为 {len(chunks)} 个块进行翻译")
         
         translated_chunks = []
         
         for i, chunk in enumerate(chunks):
-            logger.info(f"正在翻译第 {i+1}/{len(chunks)} 块...")
-            
             system_prompt = f"""你是专业翻译专家。请将{source_lang_name}文本准确翻译为{target_lang_name}。
 
 这是完整文档的第{i+1}部分，共{len(chunks)}部分。
@@ -237,7 +262,7 @@ class Translator:
 只返回翻译结果。"""
 
             try:
-                response = self.client.chat.completions.create(
+                response = client.chat.completions.create(
                     model="gpt-4o",
                     messages=[
                         {"role": "system", "content": system_prompt},
@@ -252,10 +277,8 @@ class Translator:
                 
             except Exception as e:
                 logger.error(f"翻译第 {i+1} 块失败: {e}")
-                # 失败时保留原文
                 translated_chunks.append(chunk)
         
-        # 合并翻译结果
         return "\n\n".join(translated_chunks)
     
     def should_translate(self, source_language: str, target_language: str) -> bool:
@@ -263,15 +286,12 @@ class Translator:
         if not source_language or not target_language:
             return False
         
-        # 标准化语言代码
         source_lang = source_language.lower().strip()
         target_lang = target_language.lower().strip()
         
-        # 如果语言相同，不需要翻译
         if source_lang == target_lang:
             return False
         
-        # 处理中文的特殊情况
         chinese_variants = ["zh", "zh-cn", "zh-hans", "chinese"]
         if source_lang in chinese_variants and target_lang in chinese_variants:
             return False

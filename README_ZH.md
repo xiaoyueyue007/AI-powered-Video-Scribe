@@ -4,7 +4,7 @@
 
 中文 | [English](README.md)
 
-一款开源的AI视频转录和摘要工具，支持YouTube、Bilibili、抖音等30+平台。
+一款面向**零基础小白**的开源AI视频转录和摘要工具，支持YouTube、Bilibili、抖音等30+平台。
 
 ![Interface](cn-video.png)
 
@@ -20,7 +20,91 @@
 - ⚙️ **条件式翻译**: 当所选摘要语言与检测到的转录语言不一致时，自动调用GPT‑4o生成翻译
 - 📱 **移动适配**: 完美支持移动设备
 
-## 🚀 快速开始
+## 🚀 零基础快速开始（推荐）
+
+> 这一节是给「完全没写过代码的小白」准备的，只要会复制粘贴就能用。  
+> 下面以 **macOS** 为例说明（Windows 用户可以按同样思路操作，只是安装命令不同）。
+
+### 第一步：安装必备软件
+
+1. **安装 Python 3.8+**
+   - macOS 通常已经自带 Python3，如果不确定，可以在“终端”里输入：
+     ```bash
+     python3 --version
+     ```
+     看到类似 `Python 3.10.x` 就可以。
+
+2. **安装 FFmpeg（必须）**
+   - 在终端中依次输入（每行输入后按回车）：
+     ```bash
+     brew install ffmpeg
+     ```
+   - 如果提示找不到 `brew`，说明没装 Homebrew，可以参考官网安装 `https://brew.sh`，只要把上面的命令复制到终端执行即可。
+
+### 第二步：下载本项目代码
+
+有两种方式（二选一即可）：
+
+- **方式 A：直接在 GitHub 页面点击「Code → Download ZIP」下载压缩包，然后解压。**
+- **方式 B：使用 git 克隆（适合稍微熟悉一点命令行的用户）：**
+  ```bash
+  git clone https://github.com/你的GitHub用户名/你的仓库名.git
+  cd 你的仓库名
+  ```
+
+> 下面假设你已经进入了解压后的项目目录（文件夹里能看到 `backend`、`static` 等子目录）。
+
+### 第三步：创建并启动虚拟环境（可选但强烈推荐）
+
+在项目目录下，打开终端执行：
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+如果一切顺利，依赖就安装好了。
+
+### 第四步：配置可选的 OpenAI API（如果只想要基础转录，可以先跳过）
+
+如果你只想先体验「转录文字」，可以暂时**不配置** API Key；  
+如果你想用「智能摘要 / 翻译」，需要在终端里执行：
+
+```bash
+export OPENAI_API_KEY="你的API密钥"
+```
+
+（Windows 用户请使用 `set OPENAI_API_KEY=你的API密钥`）
+
+### 第五步：启动服务
+
+仍然在项目目录下（并且虚拟环境已激活时），执行：
+
+```bash
+python3 start.py
+```
+
+看到终端里提示类似：
+
+```text
+Uvicorn running on http://0.0.0.0:8000
+```
+
+说明服务已启动成功。
+
+### 第六步：在浏览器里使用
+
+1. 打开浏览器（推荐 Chrome / Edge）。
+2. 在地址栏输入：`http://localhost:8000` 并访问。
+3. 选择「界面语言」和「摘要语言」，在输入框中粘贴你的视频链接，点击「开始」即可。
+
+> 之后的细节（批量下载、暂停队列、查看转录/翻译/摘要）已经在界面上做了尽量直观的按钮提示，你可以自己多点几次熟悉一下。
+
+---
+
+## 🚀 进阶快速开始（针对有一定基础的用户）
 
 ### 环境要求
 
@@ -35,8 +119,8 @@
 
 ```bash
 # 克隆项目
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 
 # 运行安装脚本
 chmod +x install.sh
@@ -47,8 +131,8 @@ chmod +x install.sh
 
 ```bash
 # 克隆项目
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 
 # 使用Docker Compose（最简单）
 cp .env.example .env
@@ -56,8 +140,8 @@ cp .env.example .env
 docker-compose up -d
 
 # 或者直接使用Docker
-docker build -t ai-video-transcriber .
-docker run -p 8000:8000 -e OPENAI_API_KEY="你的API密钥" ai-video-transcriber
+docker build -t ai-powered-video-scribe .
+docker run -p 8000:8000 -e OPENAI_API_KEY="你的API密钥" ai-powered-video-scribe
 ```
 
 #### 方法三：手动安装
@@ -149,7 +233,7 @@ python3 start.py --prod
 
 ### 项目结构
 ```
-AI-Video-Transcriber/
+AI-powered-Video-Scribe/
 ├── backend/                 # 后端代码
 │   ├── main.py             # FastAPI主应用
 │   ├── video_processor.py  # 视频处理模块
@@ -224,8 +308,8 @@ A: Docker提供了最简单的部署方式：
 **快速开始：**
 ```bash
 # 克隆和配置
-git clone https://github.com/wendy7756/AI-Video-Transcriber.git
-cd AI-Video-Transcriber
+git clone https://github.com/wendy7756/AI-powered-Video-Scribe.git
+cd AI-powered-Video-Scribe
 cp .env.example .env
 # 编辑.env文件设置你的OPENAI_API_KEY
 
@@ -233,8 +317,8 @@ cp .env.example .env
 docker-compose up -d
 
 # 或手动构建运行
-docker build -t ai-video-transcriber .
-docker run -p 8000:8000 --env-file .env ai-video-transcriber
+docker build -t ai-powered-video-scribe .
+docker run -p 8000:8000 --env-file .env ai-powered-video-scribe
 ```
 
 **常见Docker问题：**
@@ -249,7 +333,7 @@ docker run -p 8000:8000 --env-file .env ai-video-transcriber
 docker ps
 
 # 检查容器日志
-docker logs ai-video-transcriber-ai-video-transcriber-1
+docker logs ai-powered-video-scribe-ai-powered-video-scribe-1
 
 # 停止服务
 docker-compose down
@@ -283,10 +367,10 @@ A: 内存使用量根据部署方式和工作负载而有所不同：
 WHISPER_MODEL_SIZE=tiny  # 或 base
 
 # Docker部署时可限制容器内存
-docker run -m 1g -p 8000:8000 --env-file .env ai-video-transcriber
+docker run -m 1g -p 8000:8000 --env-file .env ai-powered-video-scribe
 
 # 监控内存使用情况
-docker stats ai-video-transcriber-ai-video-transcriber-1
+docker stats ai-powered-video-scribe-ai-powered-video-scribe-1
 ```
 
 ### Q: 网络连接错误或超时怎么办？
@@ -364,6 +448,7 @@ docker pull hello-world
 
 ## 致谢
 
+- 本项目基于 [wendy7756/AI-Video-Transcriber](https://github.com/wendy7756/AI-Video-Transcriber) 进行功能优化和界面改进，原项目采用 Apache-2.0 协议开源，特此致谢。
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) - 强大的视频下载工具
 - [Faster-Whisper](https://github.com/guillaumekln/faster-whisper) - 高效的Whisper实现
 - [FastAPI](https://fastapi.tiangolo.com/) - 现代化的Python Web框架

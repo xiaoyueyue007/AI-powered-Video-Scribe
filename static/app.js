@@ -1,31 +1,26 @@
 class VideoTranscriber {
     constructor() {
-        this.currentTaskId = null;
-        this.eventSource = null;
         this.apiBase = 'http://localhost:8000/api';
-        this.currentLanguage = 'en'; // 默认英文
+        this.currentLanguage = 'en';
         
-        // 智能进度模拟相关
-        this.smartProgress = {
-            enabled: false,
-            current: 0,           // 当前显示的进度
-            target: 0,            // 目标进度
-            lastServerUpdate: 0,  // 最后一次服务器更新的进度
-            interval: null,       // 定时器
-            estimatedDuration: 0, // 预估总时长（秒）
-            startTime: null,      // 任务开始时间
-            stage: 'preparing'    // 当前阶段
-        };
+        // Task Queue State
+        this.taskQueue = [];
+        this.activeTask = null;
+        this.tasksData = {}; // map of taskId -> task info
+        this.isQueuePaused = false; // 转录队列是否暂停
         
         this.translations = {
             en: {
-                title: "AI Video Transcriber",
+                title: "AI-powered-Video-Scribe",
                 subtitle: "Supports automatic transcription and AI summary for YouTube, Tiktok, Bilibili and other platforms",
-                video_url: "Video URL",
-                video_url_placeholder: "Enter YouTube, Tiktok, Bilibili or other platform video URLs...",
+                video_url: "Video URLs (One per line)",
+                video_url_placeholder: "Enter YouTube, Tiktok, Bilibili or other platform video URLs...\nOne URL per line",
+                api_key: "API Key (Optional)",
+                api_key_placeholder: "Enter OpenAI API Key for AI summary/translation. Leave blank for basic transcription.",
                 summary_language: "Summary Language",
                 start_transcription: "Start",
-                processing_progress: "Processing Progress",
+                processing_tasks: "Processing Tasks",
+                batch_download: "Batch Download ZIP",
                 preparing: "Preparing...",
                 transcription_results: "Results",
                 download_transcript: "Download Transcript",
@@ -42,23 +37,29 @@ class VideoTranscriber {
                 optimizing_transcript: "Optimizing transcript...",
                 generating_summary: "Generating summary...",
                 completed: "Processing completed!",
-                error_invalid_url: "Please enter a valid video URL",
+                error_invalid_url: "Please enter at least one valid video URL",
                 error_processing_failed: "Processing failed: ",
                 error_task_not_found: "Task not found",
                 error_task_not_completed: "Task not completed yet",
                 error_invalid_file_type: "Invalid file type",
                 error_file_not_found: "File not found",
                 error_download_failed: "Download failed: ",
-                error_no_file_to_download: "No file available for download"
+                error_no_file_to_download: "No file available for download",
+                queued: "Queued",
+                pause_queue: "Pause Queue",
+                resume_queue: "Resume Queue"
             },
             zh: {
-                title: "AI视频转录器",
+                title: "AI-powered-Video-Scribe",
                 subtitle: "支持YouTube、Tiktok、Bilibili等平台的视频自动转录和智能摘要",
-                video_url: "视频链接",
-                video_url_placeholder: "请输入YouTube、Tiktok、Bilibili等平台的视频链接...",
+                video_url: "视频链接（每行一个）",
+                video_url_placeholder: "请输入YouTube、Tiktok、Bilibili等平台的视频链接...\n每行一个URL",
+                api_key: "API Key (可选)",
+                api_key_placeholder: "输入OpenAI API Key用于AI摘要/翻译。留空则仅进行基础转录。",
                 summary_language: "摘要语言",
-                start_transcription: "开始转录",
-                processing_progress: "处理进度",
+                start_transcription: "开始处理",
+                processing_tasks: "处理任务列表",
+                batch_download: "批量下载 ZIP",
                 preparing: "准备中...",
                 transcription_results: "转录结果",
                 download_transcript: "下载转录",
@@ -75,14 +76,17 @@ class VideoTranscriber {
                 optimizing_transcript: "正在优化转录文本...",
                 generating_summary: "正在生成摘要...",
                 completed: "处理完成！",
-                error_invalid_url: "请输入有效的视频链接",
+                error_invalid_url: "请输入至少一个有效的视频链接",
                 error_processing_failed: "处理失败: ",
                 error_task_not_found: "任务不存在",
                 error_task_not_completed: "任务尚未完成",
                 error_invalid_file_type: "无效的文件类型",
                 error_file_not_found: "文件不存在",
                 error_download_failed: "下载文件失败: ",
-                error_no_file_to_download: "没有可下载的文件"
+                error_no_file_to_download: "没有可下载的文件",
+                queued: "排队中",
+                pause_queue: "暂停转录队列",
+                resume_queue: "继续转录队列"
             }
         };
         
@@ -92,23 +96,20 @@ class VideoTranscriber {
     }
     
     initializeElements() {
-        // 表单元素
         this.form = document.getElementById('videoForm');
         this.videoUrlInput = document.getElementById('videoUrl');
+        this.apiKeyInput = document.getElementById('apiKey');
         this.summaryLanguageSelect = document.getElementById('summaryLanguage');
         this.submitBtn = document.getElementById('submitBtn');
         
-        // 进度元素
-        this.progressSection = document.getElementById('progressSection');
-        this.progressStatus = document.getElementById('progressStatus');
-        this.progressFill = document.getElementById('progressFill');
-        this.progressMessage = document.getElementById('progressMessage');
+        this.taskListSection = document.getElementById('taskListSection');
+        this.taskListContainer = document.getElementById('taskListContainer');
+        this.batchDownloadBtn = document.getElementById('batchDownloadBtn');
+        this.pauseQueueBtn = document.getElementById('pauseQueueBtn');
         
-        // 错误提示
         this.errorAlert = document.getElementById('errorAlert');
         this.errorMessage = document.getElementById('errorMessage');
         
-        // 结果元素
         this.resultsSection = document.getElementById('resultsSection');
         this.scriptContent = document.getElementById('scriptContent');
         this.translationContent = document.getElementById('translationContent');
@@ -118,67 +119,54 @@ class VideoTranscriber {
         this.downloadSummaryBtn = document.getElementById('downloadSummary');
         this.translationTabBtn = document.getElementById('translationTabBtn');
         
-        // 调试：检查元素是否正确初始化
-        console.log('[DEBUG] 🔧 初始化检查:', {
-            translationTabBtn: !!this.translationTabBtn,
-            elementId: this.translationTabBtn ? this.translationTabBtn.id : 'N/A'
-        });
-        
-        // 标签页
         this.tabButtons = document.querySelectorAll('.tab-button');
         this.tabContents = document.querySelectorAll('.tab-content');
         
-        // 语言切换按钮
         this.langToggle = document.getElementById('langToggle');
-        this.langText = document.getElementById('langText');
+        this.langTabButtons = document.querySelectorAll('.lang-tab');
     }
     
     bindEvents() {
-        // 表单提交
         this.form.addEventListener('submit', (e) => {
             e.preventDefault();
-            this.startTranscription();
+            this.handleFormSubmit();
         });
         
-        // 标签页切换
         this.tabButtons.forEach(button => {
             button.addEventListener('click', () => {
                 this.switchTab(button.dataset.tab);
             });
         });
         
-        // 下载按钮
-        if (this.downloadScriptBtn) {
-            this.downloadScriptBtn.addEventListener('click', () => {
-                this.downloadFile('script');
-            });
+        if (this.downloadScriptBtn) this.downloadScriptBtn.addEventListener('click', () => this.downloadFile('script'));
+        if (this.downloadTranslationBtn) this.downloadTranslationBtn.addEventListener('click', () => this.downloadFile('translation'));
+        if (this.downloadSummaryBtn) this.downloadSummaryBtn.addEventListener('click', () => this.downloadFile('summary'));
+        
+        if (this.batchDownloadBtn) {
+            this.batchDownloadBtn.addEventListener('click', () => this.downloadBatch());
         }
         
-        if (this.downloadTranslationBtn) {
-            this.downloadTranslationBtn.addEventListener('click', () => {
-                this.downloadFile('translation');
-            });
+        if (this.pauseQueueBtn) {
+            this.pauseQueueBtn.addEventListener('click', () => this.toggleQueuePause());
         }
         
-        if (this.downloadSummaryBtn) {
-            this.downloadSummaryBtn.addEventListener('click', () => {
-                this.downloadFile('summary');
+        if (this.langTabButtons && this.langTabButtons.length) {
+            this.langTabButtons.forEach(button => {
+                button.addEventListener('click', () => {
+                    const lang = button.dataset.lang;
+                    if (lang && lang !== this.currentLanguage) {
+                        this.switchLanguage(lang);
+                    }
+                });
             });
         }
-        
-        // 语言切换按钮
-        this.langToggle.addEventListener('click', () => {
-            this.toggleLanguage();
-        });
     }
     
     initializeLanguage() {
-        // 设置默认语言为英文
         this.switchLanguage('en');
     }
     
     toggleLanguage() {
-        // 切换语言
         this.currentLanguage = this.currentLanguage === 'en' ? 'zh' : 'en';
         this.switchLanguage(this.currentLanguage);
     }
@@ -186,17 +174,16 @@ class VideoTranscriber {
     switchLanguage(lang) {
         this.currentLanguage = lang;
         
-        // 更新语言按钮文本 - 显示当前语言
-        this.langText.textContent = lang === 'en' ? 'English' : '中文';
-        
-        // 更新页面文本
+        if (this.langTabButtons && this.langTabButtons.length) {
+            this.langTabButtons.forEach(button => {
+                button.classList.toggle('active', button.dataset.lang === lang);
+            });
+        }
         this.updatePageText();
-        
-        // 更新HTML lang属性
         document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-        
-        // 更新页面标题
         document.title = this.t('title');
+        this.renderTaskQueue(); // re-render queue labels
+        this.updateBatchDownloadLabel();
     }
     
     t(key) {
@@ -204,44 +191,74 @@ class VideoTranscriber {
     }
     
     updatePageText() {
-        // 更新所有带有data-i18n属性的元素
         document.querySelectorAll('[data-i18n]').forEach(element => {
             const key = element.getAttribute('data-i18n');
             element.textContent = this.t(key);
         });
-        
-        // 更新placeholder
         document.querySelectorAll('[data-i18n-placeholder]').forEach(element => {
             const key = element.getAttribute('data-i18n-placeholder');
             element.placeholder = this.t(key);
         });
     }
     
-    async startTranscription() {
-        // 立即禁用按钮，防止重复点击
-        if (this.submitBtn.disabled) {
-            return; // 如果按钮已禁用，直接返回
-        }
-        
-        const videoUrl = this.videoUrlInput.value.trim();
+    handleFormSubmit() {
+        const urlsRaw = this.videoUrlInput.value;
+        const urls = urlsRaw.split('\n').map(u => u.trim()).filter(u => u.length > 0);
+        const apiKey = this.apiKeyInput.value.trim();
         const summaryLanguage = this.summaryLanguageSelect.value;
         
-        if (!videoUrl) {
+        if (urls.length === 0) {
             this.showError(this.t('error_invalid_url'));
             return;
         }
+
+        this.hideError();
+        this.taskListSection.style.display = 'block';
+        this.videoUrlInput.value = ''; // clear input
         
+        // Add to queue
+        urls.forEach(url => {
+            const tempId = 'queued_' + Math.random().toString(36).substr(2, 9);
+            const task = {
+                id: tempId,
+                realId: null,
+                url: url,
+                apiKey: apiKey,
+                summaryLanguage: summaryLanguage,
+                status: 'queued',
+                progress: 0,
+                message: this.t('queued'),
+                result: null
+            };
+            this.taskQueue.push(task);
+            this.tasksData[tempId] = task;
+        });
+        
+        this.renderTaskQueue();
+        this.processQueue();
+    }
+    
+    async processQueue() {
+        if (this.activeTask != null) return; // Currently processing
+        if (this.isQueuePaused) return; // 队列暂停时不继续新任务
+        
+        // Find next queued
+        const nextTask = this.taskQueue.find(t => t.status === 'queued');
+        if (!nextTask) return; // Queue empty or all done
+        
+        this.activeTask = nextTask;
+        this.activeTask.status = 'processing';
+        this.activeTask.message = this.t('preparing');
+        this.renderTaskQueue();
+        
+        // Send request
         try {
-            // 立即禁用按钮和隐藏错误
-            this.setLoading(true);
-            this.hideError();
-            this.hideResults();
-            this.showProgress();
-            
-            // 发送转录请求
             const formData = new FormData();
-            formData.append('url', videoUrl);
-            formData.append('summary_language', summaryLanguage);
+            formData.append('url', this.activeTask.url);
+            formData.append('summary_language', this.activeTask.summaryLanguage);
+            if (this.activeTask.apiKey) {
+                formData.append('api_key', this.activeTask.apiKey);
+            }
             
             const response = await fetch(`${this.apiBase}/process-video`, {
                 method: 'POST',
@@ -250,429 +267,289 @@ class VideoTranscriber {
             
             if (!response.ok) {
                 const errorData = await response.json();
-                throw new Error(errorData.detail || '请求失败');
+                throw new Error(errorData.detail || 'Request failed');
             }
             
             const data = await response.json();
-            this.currentTaskId = data.task_id;
             
-            console.log('[DEBUG] ✅ 任务已创建，Task ID:', this.currentTaskId);
+            // Map real ID
+            const oldId = this.activeTask.id;
+            this.activeTask.realId = data.task_id;
+            this.tasksData[data.task_id] = this.activeTask;
             
-            // 启动智能进度模拟
-            this.initializeSmartProgress();
-            this.updateProgress(5, this.t('preparing'), true);
-            
-            // 使用SSE实时接收状态更新
-            this.startSSE();
+            this.startSSE(data.task_id);
             
         } catch (error) {
-            console.error('启动转录失败:', error);
-            this.showError(this.t('error_processing_failed') + error.message);
-            this.setLoading(false);
-            this.hideProgress();
+            console.error('Start transcription failed:', error);
+            this.activeTask.status = 'error';
+            this.activeTask.message = error.message;
+            this.activeTask = null;
+            this.renderTaskQueue();
+            this.processQueue(); // Next
         }
     }
     
-    startSSE() {
-        if (!this.currentTaskId) return;
+    startSSE(taskId) {
+        const taskObj = this.tasksData[taskId];
+        if (!taskObj) return;
         
-        console.log('[DEBUG] 🔄 启动SSE连接，Task ID:', this.currentTaskId);
+        const eventSource = new EventSource(`${this.apiBase}/task-stream/${taskId}`);
+        taskObj.eventSource = eventSource;
         
-        // 创建EventSource连接
-        this.eventSource = new EventSource(`${this.apiBase}/task-stream/${this.currentTaskId}`);
-        
-        this.eventSource.onmessage = (event) => {
+        eventSource.onmessage = (event) => {
             try {
                 const task = JSON.parse(event.data);
+                if (task.type === 'heartbeat') return;
                 
-                // 忽略心跳消息
-                if (task.type === 'heartbeat') {
-                    console.log('[DEBUG] 💓 收到心跳');
-                    return;
-                }
-                
-                console.log('[DEBUG] 📊 收到SSE任务状态:', {
-                    status: task.status,
-                    progress: task.progress,
-                    message: task.message
-                });
-                
-                // 更新进度 (标记为服务器推送)
-                console.log('[DEBUG] 📈 更新进度条:', `${task.progress}% - ${task.message}`);
-                this.updateProgress(task.progress, task.message, true);
+                taskObj.progress = task.progress || 0;
+                taskObj.message = this.translateServerMessage(task.message || "");
                 
                 if (task.status === 'completed') {
-                    console.log('[DEBUG] ✅ 任务完成，显示结果');
-                    this.stopSmartProgress(); // 停止智能进度模拟
-                    this.stopSSE();
-                    this.setLoading(false);
-                    this.hideProgress();
-                    this.showResults(task.script, task.summary, task.video_title, task.translation, task.detected_language, task.summary_language);
+                    taskObj.status = 'completed';
+                    taskObj.result = task; // Save full result
+                    this.finishCurrentTask(eventSource);
                 } else if (task.status === 'error') {
-                    console.log('[DEBUG] ❌ 任务失败:', task.error);
-                    this.stopSmartProgress(); // 停止智能进度模拟
-                    this.stopSSE();
-                    this.setLoading(false);
-                    this.hideProgress();
-                    this.showError(task.error || '处理过程中发生错误');
+                    taskObj.status = 'error';
+                    taskObj.message = task.error || 'Error processing';
+                    this.finishCurrentTask(eventSource);
                 }
+                
+                this.renderTaskQueue();
             } catch (error) {
-                console.error('[DEBUG] 解析SSE数据失败:', error);
+                console.error('SSE parsing error:', error);
             }
         };
         
-        this.eventSource.onerror = async (error) => {
-            console.error('[DEBUG] SSE连接错误:', error);
-            this.stopSSE();
-
-            // 兜底：查询任务最终状态，若已完成则直接渲染结果
-            try {
-                if (this.currentTaskId) {
-                    const resp = await fetch(`${this.apiBase}/task-status/${this.currentTaskId}`);
-                    if (resp.ok) {
-                        const task = await resp.json();
-                        if (task && task.status === 'completed') {
-                            console.log('[DEBUG] 🔁 SSE断开，但任务已完成，直接渲染结果');
-                            this.stopSmartProgress();
-                            this.setLoading(false);
-                            this.hideProgress();
-                            this.showResults(task.script, task.summary, task.video_title, task.translation, task.detected_language, task.summary_language);
-                            return;
-                        }
-                    }
-                }
-            } catch (e) {
-                console.error('[DEBUG] 兜底查询任务状态失败:', e);
-            }
-
-            // 未完成则提示并保持页面状态（可由用户重试或自动重连）
-            this.showError(this.t('error_processing_failed') + 'SSE连接断开');
-            this.setLoading(false);
-        };
-        
-        this.eventSource.onopen = () => {
-            console.log('[DEBUG] 🔗 SSE连接已建立');
+        eventSource.onerror = async (error) => {
+            console.error('SSE Error:', error);
+            this.finishCurrentTask(eventSource);
+            taskObj.status = 'error';
+            taskObj.message = 'SSE disconnected';
+            this.renderTaskQueue();
         };
     }
     
-    stopSSE() {
-        if (this.eventSource) {
-            console.log('[DEBUG] 🔌 关闭SSE连接');
-            this.eventSource.close();
-            this.eventSource = null;
+    finishCurrentTask(eventSource) {
+        if (eventSource) eventSource.close();
+        this.activeTask = null;
+        this.updateBatchDownloadButton();
+        this.processQueue(); // continue to next
+    }
+    
+    translateServerMessage(msg) {
+        if (msg.includes('下载视频') || msg.includes('downloading') || msg.toLowerCase().includes('downloading')) return this.t('downloading_video');
+        if (msg.includes('解析') || msg.toLowerCase().includes('parsing')) return this.t('parsing_video');
+        if (msg.includes('转录') || msg.toLowerCase().includes('transcrib')) return this.t('transcribing_audio');
+        if (msg.includes('优化') || msg.toLowerCase().includes('optimiz')) return this.t('optimizing_transcript');
+        if (msg.includes('摘要') || msg.toLowerCase().includes('summar')) return this.t('generating_summary');
+        if (msg.includes('完成') || msg.toLowerCase().includes('complet')) return this.t('completed');
+        if (msg.includes('准备') || msg.toLowerCase().includes('prepar')) return this.t('preparing');
+        return msg;
+    }
+    
+    renderTaskQueue() {
+        this.taskListContainer.innerHTML = '';
+        
+        this.taskQueue.forEach((task, index) => {
+            const el = document.createElement('div');
+            el.style.border = '1px solid var(--border-color)';
+            el.style.padding = '15px';
+            el.style.borderRadius = '8px';
+            el.style.display = 'flex';
+            el.style.flexDirection = 'column';
+            el.style.gap = '10px';
+            el.style.backgroundColor = task.status === 'completed' ? '#f8fff8' : (task.status === 'error' ? '#fff8f8' : '#fff');
+            el.dataset.taskId = task.realId || task.id;
+            
+            // Header: URL and Checkbox
+            const headerRow = document.createElement('div');
+            headerRow.style.display = 'flex';
+            headerRow.style.justifyContent = 'space-between';
+            headerRow.style.alignItems = 'center';
+            
+            const leftContainer = document.createElement('div');
+            leftContainer.style.display = 'flex';
+            leftContainer.style.alignItems = 'center';
+            leftContainer.style.gap = '10px';
+            
+            const title = document.createElement('strong');
+            // If completed, show video title, else show URL
+            title.textContent = (task.result && task.result.video_title) ? task.result.video_title : task.url;
+            title.className = 'task-title';
+            leftContainer.appendChild(title);
+            
+            headerRow.appendChild(leftContainer);
+            
+            // View Results button or status badge on the right
+            if (task.status === 'completed') {
+                const viewBtn = document.createElement('button');
+                viewBtn.className = 'btn btn-info';
+                viewBtn.style.height = '30px';
+                viewBtn.style.padding = '0 10px';
+                viewBtn.style.minWidth = 'auto';
+                viewBtn.style.fontSize = '12px';
+                viewBtn.innerHTML = '<i class="fas fa-eye"></i> View';
+                viewBtn.onclick = () => this.showTaskResults(task);
+                headerRow.appendChild(viewBtn);
+            } else {
+                const statusBadge = document.createElement('span');
+                statusBadge.textContent = task.status === 'queued' ? this.t('queued') : (task.status === 'error' ? 'Error' : `${task.progress}%`);
+                statusBadge.style.fontSize = '12px';
+                statusBadge.style.fontWeight = 'bold';
+                statusBadge.style.color = task.status === 'error' ? 'var(--danger-color)' : 'var(--primary-color)';
+                headerRow.appendChild(statusBadge);
+            }
+            
+            el.appendChild(headerRow);
+            
+            // Progress bar
+            if (task.status !== 'completed' && task.status !== 'error') {
+                const barContainer = document.createElement('div');
+                barContainer.className = 'progress-bar';
+                barContainer.style.marginBottom = '0';
+                
+                const fill = document.createElement('div');
+                fill.className = 'progress-fill';
+                fill.style.width = `${task.progress}%`;
+                barContainer.appendChild(fill);
+                
+                const msg = document.createElement('div');
+                msg.className = 'progress-message';
+                msg.textContent = task.message;
+                
+                el.appendChild(barContainer);
+                el.appendChild(msg);
+            } else if (task.status === 'error') {
+                const msg = document.createElement('div');
+                msg.className = 'progress-message';
+                msg.style.color = 'var(--danger-color)';
+                msg.textContent = task.message;
+                el.appendChild(msg);
+            }
+            
+            // 如果当前有正在预览的任务，高亮显示
+            if (this.currentViewTaskId && task.realId && task.realId === this.currentViewTaskId) {
+                el.classList.add('task-previewed');
+            }
+            
+            this.taskListContainer.appendChild(el);
+        });
+        
+        this.updateBatchDownloadButton();
+    }
+    
+    updateQueuePauseButton() {
+        if (!this.pauseQueueBtn) return;
+        const hasTasks = this.taskQueue.length > 0;
+        this.pauseQueueBtn.style.display = hasTasks ? 'inline-flex' : 'none';
+        
+        const labelSpan = this.pauseQueueBtn.querySelector('span');
+        if (labelSpan) {
+            labelSpan.textContent = this.isQueuePaused ? this.t('resume_queue') : this.t('pause_queue');
         }
     }
     
-
-    
-    updateProgress(progress, message, fromServer = false) {
-        console.log('[DEBUG] 🎯 updateProgress调用:', { progress, message, fromServer });
+    updateBatchDownloadLabel() {
+        if (!this.batchDownloadText || !this.batchDownloadBtn) return;
+        if (!this.batchDownloadBtn.style.display || this.batchDownloadBtn.style.display === 'none') return;
         
-        if (fromServer) {
-            // 服务器推送的真实进度
-            this.handleServerProgress(progress, message);
+        if (this.isBatchSelecting) {
+            this.batchDownloadText.textContent =
+                this.currentLanguage === 'zh' ? '确认下载选中' : 'Download Selected';
         } else {
-            // 本地模拟进度
-            this.updateProgressDisplay(progress, message);
+            this.batchDownloadText.textContent = this.t('batch_download');
         }
     }
     
-    handleServerProgress(serverProgress, message) {
-        console.log('[DEBUG] 📡 处理服务器进度:', serverProgress);
-        
-        // 停止当前的模拟进度
-        this.stopSmartProgress();
-        
-        // 更新服务器进度记录
-        this.smartProgress.lastServerUpdate = serverProgress;
-        this.smartProgress.current = serverProgress;
-        
-        // 立即显示服务器进度
-        this.updateProgressDisplay(serverProgress, message);
-        
-        // 确定当前处理阶段和预估目标
-        this.updateProgressStage(serverProgress, message);
-        
-        // 重新启动智能进度模拟
-        this.startSmartProgress();
-    }
-    
-    updateProgressStage(progress, message) {
-        // 根据进度和消息确定处理阶段
-        // 解析信息通常发生在长时间下载之前或期间，
-        // 若此时仅将目标设为25%，进度会在长下载阶段停在25%。
-        // 为了持续“假装增长”，将解析阶段的目标直接提升到60%，
-        // 覆盖整个下载阶段，直到服务器推送新的更高阶段。
-        if (message.includes('解析') || message.includes('parsing')) {
-            this.smartProgress.stage = 'parsing';
-            this.smartProgress.target = 60;
-        } else if (message.includes('下载') || message.includes('downloading')) {
-            this.smartProgress.stage = 'downloading';
-            this.smartProgress.target = 60;
-        } else if (message.includes('转录') || message.includes('transcrib')) {
-            this.smartProgress.stage = 'transcribing';
-            this.smartProgress.target = 80;
-        } else if (message.includes('优化') || message.includes('optimiz')) {
-            this.smartProgress.stage = 'optimizing';
-            this.smartProgress.target = 90;
-        } else if (message.includes('摘要') || message.includes('summary')) {
-            this.smartProgress.stage = 'summarizing';
-            this.smartProgress.target = 95;
-        } else if (message.includes('完成') || message.includes('completed')) {
-            this.smartProgress.stage = 'completed';
-            this.smartProgress.target = 100;
-        }
-        
-        // 如果当前进度超过预设目标，调整目标
-        if (progress >= this.smartProgress.target) {
-            this.smartProgress.target = Math.min(progress + 10, 100);
-        }
-        
-        console.log('[DEBUG] 🎯 阶段更新:', {
-            stage: this.smartProgress.stage,
-            target: this.smartProgress.target,
-            current: progress
+    highlightCurrentTaskCard(taskId) {
+        if (!this.taskListContainer || !taskId) return;
+        const cards = this.taskListContainer.querySelectorAll('div[data-task-id]');
+        cards.forEach(card => {
+            card.classList.toggle('task-previewed', card.dataset.taskId === taskId);
         });
     }
     
-    initializeSmartProgress() {
-        // 初始化智能进度状态
-        this.smartProgress.enabled = false;
-        this.smartProgress.current = 0;
-        this.smartProgress.target = 15;
-        this.smartProgress.lastServerUpdate = 0;
-        this.smartProgress.startTime = Date.now();
-        this.smartProgress.stage = 'preparing';
-        
-        console.log('[DEBUG] 🔧 智能进度模拟已初始化');
-    }
-    
-    startSmartProgress() {
-        // 启动智能进度模拟
-        if (this.smartProgress.interval) {
-            clearInterval(this.smartProgress.interval);
+    updateBatchDownloadButton() {
+        const hasCompleted = this.taskQueue.some(t => t.status === 'completed');
+        if (this.batchDownloadBtn) {
+            this.batchDownloadBtn.style.display = hasCompleted ? 'inline-flex' : 'none';
         }
-        
-        this.smartProgress.enabled = true;
-        this.smartProgress.startTime = this.smartProgress.startTime || Date.now();
-        
-        // 每500ms更新一次模拟进度
-        this.smartProgress.interval = setInterval(() => {
-            this.simulateProgress();
-        }, 500);
-        
-        console.log('[DEBUG] 🚀 智能进度模拟已启动');
-    }
-    
-    stopSmartProgress() {
-        if (this.smartProgress.interval) {
-            clearInterval(this.smartProgress.interval);
-            this.smartProgress.interval = null;
+        this.updateQueuePauseButton();
+        if (!hasCompleted) {
+            this.isBatchSelecting = false;
         }
-        this.smartProgress.enabled = false;
-        console.log('[DEBUG] ⏹️ 智能进度模拟已停止');
+        this.updateBatchDownloadLabel();
     }
     
-    simulateProgress() {
-        if (!this.smartProgress.enabled) return;
+    showTaskResults(task) {
+        if (!task.result) return;
+        const res = task.result;
         
-        const current = this.smartProgress.current;
-        const target = this.smartProgress.target;
+        // Setup current view taskId for single downloads
+        this.currentViewTaskId = task.realId;
         
-        // 如果已经达到目标，暂停模拟
-        if (current >= target) return;
+        this.scriptContent.innerHTML = res.script ? marked.parse(res.script) : '';
+        this.summaryContent.innerHTML = res.summary ? marked.parse(res.summary) : '';
         
-        // 计算进度增量（基于阶段的不同速度）
-        let increment = this.calculateProgressIncrement();
-        
-        // 确保不超过目标进度
-        const newProgress = Math.min(current + increment, target);
-        
-        if (newProgress > current) {
-            this.smartProgress.current = newProgress;
-            this.updateProgressDisplay(newProgress, this.getCurrentStageMessage());
-        }
-    }
-    
-    calculateProgressIncrement() {
-        const elapsedTime = (Date.now() - this.smartProgress.startTime) / 1000; // 秒
-        
-        // 基于不同阶段的预估速度
-        const stageConfig = {
-            'parsing': { speed: 0.3, maxTime: 30 },      // 解析阶段：30秒内到25%
-            'downloading': { speed: 0.2, maxTime: 120 }, // 下载阶段：2分钟内到60%
-            'transcribing': { speed: 0.15, maxTime: 180 }, // 转录阶段：3分钟内到80%
-            'optimizing': { speed: 0.25, maxTime: 60 },  // 优化阶段：1分钟内到90%
-            'summarizing': { speed: 0.3, maxTime: 30 }   // 摘要阶段：30秒内到95%
-        };
-        
-        const config = stageConfig[this.smartProgress.stage] || { speed: 0.2, maxTime: 60 };
-        
-        // 基础增量：每500ms增加的百分比
-        let baseIncrement = config.speed;
-        
-        // 时间因子：如果时间过长，加快进度
-        if (elapsedTime > config.maxTime) {
-            baseIncrement *= 1.5;
-        }
-        
-        // 距离因子：距离目标越近，速度越慢
-        const remaining = this.smartProgress.target - this.smartProgress.current;
-        if (remaining < 5) {
-            baseIncrement *= 0.3; // 接近目标时放慢
-        }
-        
-        return baseIncrement;
-    }
-    
-    getCurrentStageMessage() {
-        const stageMessages = {
-            'parsing': this.t('parsing_video'),
-            'downloading': this.t('downloading_video'),
-            'transcribing': this.t('transcribing_audio'),
-            'optimizing': this.t('optimizing_transcript'),
-            'summarizing': this.t('generating_summary'),
-            'completed': this.t('completed')
-        };
-        
-        return stageMessages[this.smartProgress.stage] || this.t('processing');
-    }
-    
-    updateProgressDisplay(progress, message) {
-        // 实际更新UI显示
-        const roundedProgress = Math.round(progress * 10) / 10; // 保留1位小数
-        this.progressStatus.textContent = `${roundedProgress}%`;
-        this.progressFill.style.width = `${roundedProgress}%`;
-        console.log('[DEBUG] 📏 进度条已更新:', this.progressFill.style.width);
-        
-        // 翻译常见的进度消息
-        let translatedMessage = message;
-        if (message.includes('下载视频') || message.includes('downloading') || message.includes('Downloading')) {
-            translatedMessage = this.t('downloading_video');
-        } else if (message.includes('解析视频') || message.includes('parsing') || message.includes('Parsing')) {
-            translatedMessage = this.t('parsing_video');
-        } else if (message.includes('转录') || message.includes('transcrib') || message.includes('Transcrib')) {
-            translatedMessage = this.t('transcribing_audio');
-        } else if (message.includes('优化转录') || message.includes('optimizing') || message.includes('Optimizing')) {
-            translatedMessage = this.t('optimizing_transcript');
-        } else if (message.includes('摘要') || message.includes('summary') || message.includes('Summary')) {
-            translatedMessage = this.t('generating_summary');
-        } else if (message.includes('完成') || message.includes('complet') || message.includes('Complet')) {
-            translatedMessage = this.t('completed');
-        } else if (message.includes('准备') || message.includes('prepar') || message.includes('Prepar')) {
-            translatedMessage = this.t('preparing');
-        }
-        
-        this.progressMessage.textContent = translatedMessage;
-    }
-    
-    showProgress() {
-        this.progressSection.style.display = 'block';
-    }
-    
-    hideProgress() {
-        this.progressSection.style.display = 'none';
-    }
-    
-    showResults(script, summary, videoTitle = null, translation = null, detectedLanguage = null, summaryLanguage = null) {
-
-        // 调试日志：检查翻译相关参数
-        console.log('[DEBUG] 🔍 showResults参数:', {
-            hasTranslation: !!translation,
-            translationLength: translation ? translation.length : 0,
-            detectedLanguage,
-            summaryLanguage,
-            languagesDifferent: detectedLanguage !== summaryLanguage
-        });
-
-        // 渲染markdown内容，确保参数不为null
-        const safeScript = script || '';
-        const safeSummary = summary || '';
-        const safeTranslation = translation || '';
-        
-        this.scriptContent.innerHTML = safeScript ? marked.parse(safeScript) : '';
-        this.summaryContent.innerHTML = safeSummary ? marked.parse(safeSummary) : '';
-        
-        // 处理翻译
-        const shouldShowTranslation = safeTranslation && detectedLanguage && summaryLanguage && detectedLanguage !== summaryLanguage;
-        
-        console.log('[DEBUG] 🌐 翻译显示判断:', {
-            safeTranslation: !!safeTranslation,
-            detectedLanguage: detectedLanguage,
-            summaryLanguage: summaryLanguage,
-            languagesDifferent: detectedLanguage !== summaryLanguage,
-            shouldShowTranslation: shouldShowTranslation,
-            translationTabBtn: !!this.translationTabBtn,
-            downloadTranslationBtn: !!this.downloadTranslationBtn
-        });
-        
-        // 调试：检查DOM元素（多种方式）
-        const debugBtn1 = document.getElementById('translationTabBtn');
-        const debugBtn2 = document.querySelector('#translationTabBtn');
-        const debugBtn3 = document.querySelector('[data-tab="translation"]');
-        
-        console.log('[DEBUG] 🔍 DOM检查:', {
-            getElementById: !!debugBtn1,
-            querySelector_id: !!debugBtn2,
-            querySelector_attr: !!debugBtn3,
-            currentDisplay: debugBtn1 ? debugBtn1.style.display : 'N/A',
-            computedStyle: debugBtn1 ? window.getComputedStyle(debugBtn1).display : 'N/A'
-        });
-        
-        // 使用备用方法获取元素
-        const actualBtn = debugBtn1 || debugBtn2 || debugBtn3;
-        if (actualBtn && !this.translationTabBtn) {
-            this.translationTabBtn = actualBtn;
-            console.log('[DEBUG] 🔄 使用备用方法找到翻译按钮');
-        }
+        const shouldShowTranslation = res.translation && res.detected_language !== res.summary_language;
         
         if (shouldShowTranslation) {
-            console.log('[DEBUG] ✅ 显示翻译标签页');
-            // 显示翻译标签页和按钮
-            if (this.translationTabBtn) {
-                this.translationTabBtn.style.display = 'inline-block';
-                this.translationTabBtn.style.visibility = 'visible';
-                console.log('[DEBUG] 🎯 翻译按钮样式已设置:', this.translationTabBtn.style.display);
-            }
-            if (this.downloadTranslationBtn) {
-                this.downloadTranslationBtn.style.display = 'inline-flex';
-            }
-            if (this.translationContent) {
-                this.translationContent.innerHTML = marked.parse(safeTranslation);
-            }
+            this.translationTabBtn.style.display = 'inline-block';
+            this.translationTabBtn.style.visibility = 'visible';
+            this.downloadTranslationBtn.style.display = 'inline-flex';
+            this.translationContent.innerHTML = marked.parse(res.translation);
         } else {
-            console.log('[DEBUG] ❌ 隐藏翻译标签页');
-            // 隐藏翻译标签页和按钮
-            if (this.translationTabBtn) {
-                this.translationTabBtn.style.display = 'none';
-            }
-            if (this.downloadTranslationBtn) {
-                this.downloadTranslationBtn.style.display = 'none';
+            this.translationTabBtn.style.display = 'none';
+            this.downloadTranslationBtn.style.display = 'none';
+        }
+        
+        // Also if no summary was generated (fallback case)
+        if (!res.summary) {
+            document.querySelector('[data-tab="summary"]').style.display = 'none';
+            this.downloadSummaryBtn.style.display = 'none';
+        } else {
+            document.querySelector('[data-tab="summary"]').style.display = 'inline-block';
+            this.downloadSummaryBtn.style.display = 'inline-flex';
+        }
+        
+        // 设置结果标题，标明当前内容来源
+        const titleContainer = document.querySelector('.video-title-container');
+        if (titleContainer) {
+            titleContainer.innerHTML = '';
+            const titleEl = document.createElement('h2');
+            titleEl.className = 'video-title';
+            titleEl.textContent = res.video_title || task.url || '';
+            titleContainer.appendChild(titleEl);
+            
+            if (task.url) {
+                const linkEl = document.createElement('a');
+                linkEl.href = task.url;
+                linkEl.target = '_blank';
+                linkEl.rel = 'noopener noreferrer';
+                linkEl.style.display = 'block';
+                linkEl.style.fontSize = '13px';
+                linkEl.style.color = 'var(--text-muted)';
+                linkEl.textContent = task.url;
+                titleContainer.appendChild(linkEl);
             }
         }
         
-        // 显示结果区域
         this.resultsSection.style.display = 'block';
-        
-        // 滚动到结果区域
         this.resultsSection.scrollIntoView({ behavior: 'smooth' });
         
-        // 高亮代码
+        // Reset tabs to Script
+        this.switchTab('script');
+        this.highlightCurrentTaskCard(task.realId);
+        
         if (window.Prism) {
             Prism.highlightAll();
         }
     }
     
-    hideResults() {
-        this.resultsSection.style.display = 'none';
-    }
-    
     switchTab(tabName) {
-        // 移除所有活动状态
         this.tabButtons.forEach(btn => btn.classList.remove('active'));
         this.tabContents.forEach(content => content.classList.remove('active'));
         
-        // 激活选中的标签页
         const activeButton = document.querySelector(`[data-tab="${tabName}"]`);
         const activeContent = document.getElementById(`${tabName}Tab`);
         
@@ -683,51 +560,26 @@ class VideoTranscriber {
     }
     
     async downloadFile(fileType) {
-        if (!this.currentTaskId) {
-            this.showError(this.t('error_no_file_to_download'));
-            return;
-        }
+        if (!this.currentViewTaskId) return;
+        
+        const taskObj = this.tasksData[this.currentViewTaskId];
+        if (!taskObj || !taskObj.result) return;
+        const taskData = taskObj.result;
         
         try {
-            // 首先获取任务状态，获得实际文件名
-            const taskResponse = await fetch(`${this.apiBase}/task-status/${this.currentTaskId}`);
-            if (!taskResponse.ok) {
-                throw new Error('获取任务状态失败');
-            }
-            
-            const taskData = await taskResponse.json();
             let filename;
-            
-            // 根据文件类型获取对应的文件名
             switch(fileType) {
                 case 'script':
-                    if (taskData.script_path) {
-                        filename = taskData.script_path.split('/').pop(); // 获取文件名部分
-                    } else {
-                        filename = `transcript_${taskData.safe_title || 'untitled'}_${taskData.short_id || 'unknown'}.md`;
-                    }
+                    filename = taskData.script_path ? taskData.script_path.split('/').pop() : `transcript_${taskData.short_id}.md`;
                     break;
                 case 'summary':
-                    if (taskData.summary_path) {
-                        filename = taskData.summary_path.split('/').pop();
-                    } else {
-                        filename = `summary_${taskData.safe_title || 'untitled'}_${taskData.short_id || 'unknown'}.md`;
-                    }
+                    filename = taskData.summary_path ? taskData.summary_path.split('/').pop() : `summary_${taskData.short_id}.md`;
                     break;
                 case 'translation':
-                    if (taskData.translation_path) {
-                        filename = taskData.translation_path.split('/').pop();
-                    } else if (taskData.translation_filename) {
-                        filename = taskData.translation_filename;
-                    } else {
-                        filename = `translation_${taskData.safe_title || 'untitled'}_${taskData.short_id || 'unknown'}.md`;
-                    }
+                    filename = taskData.translation_path ? taskData.translation_path.split('/').pop() : `translation_${taskData.short_id}.md`;
                     break;
-                default:
-                    throw new Error('未知的文件类型');
             }
             
-            // 使用简单直接的下载方式
             const encodedFilename = encodeURIComponent(filename);
             const link = document.createElement('a');
             link.href = `${this.apiBase}/download/${encodedFilename}`;
@@ -735,34 +587,72 @@ class VideoTranscriber {
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
-            
         } catch (error) {
-            console.error('下载文件失败:', error);
+            console.error('Download err:', error);
             this.showError(this.t('error_download_failed') + error.message);
         }
     }
     
-    setLoading(loading) {
-        this.submitBtn.disabled = loading;
+    async downloadBatch() {
+        // 直接打包所有已完成任务，无需单独勾选
+        const completedTaskIds = this.taskQueue
+            .filter(t => t.status === 'completed' && t.realId)
+            .map(t => t.realId);
         
-        if (loading) {
-            this.submitBtn.innerHTML = `<div class="loading-spinner"></div> ${this.t('processing')}`;
-        } else {
-            this.submitBtn.innerHTML = `<i class="fas fa-play"></i> ${this.t('start_transcription')}`;
+        if (completedTaskIds.length === 0) {
+            const msg = this.currentLanguage === 'zh'
+                ? '当前没有已完成的任务可供打包下载。'
+                : 'There are no completed tasks to download.';
+            alert(msg);
+            return;
+        }
+        
+        try {
+            const formData = new FormData();
+            completedTaskIds.forEach(id => formData.append('task_ids', id));
+            
+            const response = await fetch(`${this.apiBase}/download-batch`, {
+                method: 'POST',
+                body: formData
+            });
+            
+            if (!response.ok) {
+                throw new Error('Batch download failed on server.');
+            }
+            
+            // Get the ZIP blob
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `AI-Scribe-Batch-${Date.now()}.zip`;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+            
+        } catch (err) {
+            console.error(err);
+            const msg = this.currentLanguage === 'zh'
+                ? `批量下载失败：${err.message}`
+                : 'Failed to download batch: ' + err.message;
+            alert(msg);
+        }
+    }
+    
+    toggleQueuePause() {
+        this.isQueuePaused = !this.isQueuePaused;
+        this.updateQueuePauseButton();
+        // 从暂停切回继续时，尝试继续处理队列
+        if (!this.isQueuePaused) {
+            this.processQueue();
         }
     }
     
     showError(message) {
         this.errorMessage.textContent = message;
         this.errorAlert.style.display = 'block';
-        
-        // 滚动到错误提示
-        this.errorAlert.scrollIntoView({ behavior: 'smooth' });
-        
-        // 5秒后自动隐藏错误提示
-        setTimeout(() => {
-            this.hideError();
-        }, 5000);
+        setTimeout(() => this.hideError(), 5000);
     }
     
     hideError() {
@@ -770,28 +660,6 @@ class VideoTranscriber {
     }
 }
 
-// 页面加载完成后初始化应用
 document.addEventListener('DOMContentLoaded', () => {
     window.transcriber = new VideoTranscriber();
-    
-    // 添加一些示例链接提示
-    const urlInput = document.getElementById('videoUrl');
-    urlInput.addEventListener('focus', () => {
-        if (!urlInput.value) {
-            urlInput.placeholder = '例如: https://www.youtube.com/watch?v=... 或 https://www.bilibili.com/video/...';
-        }
-    });
-    
-    urlInput.addEventListener('blur', () => {
-        if (!urlInput.value) {
-            urlInput.placeholder = '请输入YouTube、Bilibili等平台的视频链接...';
-        }
-    });
-});
-
-// 处理页面刷新时的清理工作
-window.addEventListener('beforeunload', () => {
-    if (window.transcriber && window.transcriber.eventSource) {
-        window.transcriber.stopSSE();
-    }
 });
